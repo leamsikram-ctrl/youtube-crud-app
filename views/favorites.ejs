@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Favorites</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <nav class="navbar">
+    <button onclick="window.location.href='/'" class="back-btn"><i class="fas fa-arrow-left"></i> Back to Home</button>
+    <div class="nav-brand">
+      <i class="fas fa-heart" style="color: #ff0000;"></i>
+      <span>My Favorites</span>
+    </div>
+    <div></div> <!-- spacer -->
+  </nav>
+
+  <div class="favorites-container">
+    <div class="favorites-header">
+      <div class="search-fav">
+        <i class="fas fa-search search-icon-small"></i>
+        <input type="text" id="favSearch" placeholder="Search in favorites...">
+      </div>
+      <button onclick="exportFavorites()" class="export-btn"><i class="fas fa-download"></i> Export JSON</button>
+    </div>
+    <div id="favoritesList" class="video-grid"></div>
+    <div id="favLoader" class="loader" style="display:none"><i class="fas fa-spinner fa-pulse"></i> Loading...</div>
+  </div>
+
+  <script>
+    // Helper functions
+    function escapeHtml(str) {
+      if (!str) return '';
+      return str.replace(/[&<>]/g, function(m) {
+        if (m === '&') return '&amp;';
+        if (m === '<') return '&lt;';
+        if (m === '>') return '&gt;';
+        return m;
+      });
+    }
+
+    function showToast(message, isError = false) {
+      const toast = document.createElement('div');
+      toast.className = 'toast';
+      toast.style.backgroundColor = isError ? '#dc3545' : '#28a745';
+      toast.textContent = message;
+      document.body.appendChild(toast);
+      setTimeout(() => toast.remove(), 3000);
+    }
+
+    // Modal for video playback
+    const modal = document.createElement('div');
+    modal.className = 'modal';
+    modal.innerHTML = '<div class="modal-content"><iframe id="videoFrame" src="" allowfullscreen></iframe></div><span class="close-modal">&times;</span>';
+    document.body.appendChild(modal);
+    const closeModal = modal.querySelector('.close-modal');
+    const videoFrame = modal.querySelector('#videoFrame');
+
+    function playVideo(videoId) {
+      videoFrame.src = `https://www.youtube.com/embed/${videoId}?autoplay=1`;
+      modal.classList.add('active');
+    }
+    closeModal.onclick = () => {
+      modal.classList.remove('active');
+      videoFrame.src = '';
+    };
+    modal.onclick = (e) => {
+      if (e.target === modal) {
+        modal.classList.remove('active');
+        videoFrame.src = '';
+      }
+    };
+
+    // Load favorites
+    async function loadFavorites(searchTerm = '') {
+      const container = document.getElementById('favoritesList');
+      const loader = document.getElementById('favLoader');
+      try {
+        loader.style.display = 'block';
+        let url = '/api/favorites';
+        if (searchTerm) url += `?q=${encodeURIComponent(searchTerm)}`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('Failed to load favorites');
+        const favs = await res.json();
+        renderFavorites(favs);
+      } catch (err) {
+        showToast(err.message, true);
+        container.innerHTML = '<div class="loader">Error loading favorites</div>';
+      } finally {
+        loader.style.display = 'none';
+      }
+    }
+
+    function renderFavorites(favs) {
+      const container = document.getElementById('favoritesList');
+      if (!favs.length) {
+        container.innerHTML = '<div class="loader">No favorites yet. Go to Home to save videos.</div>';
+        return;
+      }
+      container.innerHTML = favs.map(fav => `
+        <div class="card">
+          <img src="${fav.thumbnail}" onclick="playVideo('${fav.videoId}')" style="cursor:pointer">
+          <div class="card-content">
+            <div class="card-title">${escapeHtml(fav.title)}</div>
+            <div class="card-channel">${escapeHtml(fav.channelTitle)}</div>
+            <input type="text" class="note-input" value="${escapeHtml(fav.myNote || '')}" data-id="${fav._id}" placeholder="Add a note">
+            <button class="delete-btn" data-id="${fav._id}"><i class="fas fa-trash-alt"></i> Delete</button>
+          </div>
+        </div>
+      `).join('');
+
+      // Update note
+      document.querySelectorAll('.note-input').forEach(inp => {
+        inp.addEventListener('change', async () => {
+          const id = inp.dataset.id;
+          const newNote = inp.value;
+          try {
+            const res = await fetch(`/api/favorites/${id}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ myNote: newNote })
+            });
+            if (!res.ok) throw new Error('Update failed');
+            showToast('Note updated');
+            loadFavorites(document.getElementById('favSearch')?.value);
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+      });
+
+      // Delete favorite
+      document.querySelectorAll('.delete-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          if (!confirm('Delete this favorite?')) return;
+          const id = btn.dataset.id;
+          try {
+            const res = await fetch(`/api/favorites/${id}`, { method: 'DELETE' });
+            if (!res.ok) throw new Error('Delete failed');
+            showToast('Deleted');
+            loadFavorites(document.getElementById('favSearch')?.value);
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+      });
+    }
+
+    // Export as JSON
+    window.exportFavorites = async () => {
+      try {
+        const res = await fetch('/api/favorites');
+        const favs = await res.json();
+        const dataStr = JSON.stringify(favs, null, 2);
+        const blob = new Blob([dataStr], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'favorites.json';
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Exported!');
+      } catch (err) {
+        showToast('Export failed', true);
+      }
+    };
+
+    // Search within favorites
+    const favSearch = document.getElementById('favSearch');
+    if (favSearch) {
+      favSearch.addEventListener('input', () => loadFavorites(favSearch.value));
+    }
+
+    // Initial load
+    loadFavorites();
+  </script>
+</body>
+</html>

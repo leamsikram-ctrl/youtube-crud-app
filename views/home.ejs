@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video Saver - Home</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">
+      <i class="fas fa-video" style="color: #ff0000;"></i>
+      <span>Video Saver</span>
+    </div>
+    <div class="nav-links">
+      <a href="/favorites" class="nav-link"><i class="fas fa-heart"></i> My Favorites</a>
+    </div>
+  </nav>
+
+  <div class="hero">
+    <h1>Discover & Save <span style="color: #ff0000;">YouTube</span> Videos</h1>
+    <p>Search, watch, and build your personal collection.</p>
+    <div class="search-wrapper">
+      <div class="search-box">
+        <i class="fas fa-search search-icon"></i>
+        <input type="text" id="searchInput" placeholder="Search for videos...">
+        <button id="searchBtn"><i class="fas fa-search"></i> Search</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2><i class="fas fa-film"></i> Search Results</h2>
+    <div id="searchResults" class="video-grid"></div>
+    <div id="searchLoader" class="loader" style="display:none"><i class="fas fa-spinner fa-pulse"></i> Loading...</div>
+  </div>
+
+  <div class="section">
+    <h2><i class="fas fa-fire"></i> Trending Now</h2>
+    <div id="trendingResults" class="video-grid"></div>
+  </div>
+
+
+<script>
+    // ---------- Helper Functions ----------
+    function escapeHtml(str) {
+      if (!str) return '';
+      return str.replace(/[&<>]/g, function(m) {
+        if (m === '&') return '&amp;';
+        if (m === '<') return '&lt;';
+        if (m === '>') return '&gt;';
+        return m;
+      });
+    }
+
+    function showToast(message, isError = false) {
+      const toast = document.createElement('div');
+      toast.className = 'toast';
+      toast.style.backgroundColor = isError ? '#dc3545' : '#28a745';
+      toast.textContent = message;
+      document.body.appendChild(toast);
+      setTimeout(() => toast.remove(), 3000);
+    }
+
+    // Modal for video playback
+    const modal = document.createElement('div');
+    modal.className = 'modal';
+    modal.innerHTML = '<div class="modal-content"><iframe id="videoFrame" src="" allowfullscreen></iframe></div><span class="close-modal">&times;</span>';
+    document.body.appendChild(modal);
+    const closeModal = modal.querySelector('.close-modal');
+    const videoFrame = modal.querySelector('#videoFrame');  // FIXED: use querySelector
+
+    function playVideo(videoId) {
+      videoFrame.src = `https://www.youtube.com/embed/${videoId}?autoplay=1`;
+      modal.classList.add('active');
+    }
+    closeModal.onclick = () => {
+      modal.classList.remove('active');
+      videoFrame.src = '';
+    };
+    modal.onclick = (e) => {
+      if (e.target === modal) {
+        modal.classList.remove('active');
+        videoFrame.src = '';
+      }
+    };
+
+    // Save to favorites
+    async function saveFavorite(video) {
+      try {
+        const res = await fetch('/api/favorites', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            videoId: video.videoId,
+            title: video.title,
+            channelTitle: video.channelTitle,
+            thumbnail: video.thumbnail
+          })
+        });
+        if (res.status === 400) {
+          const data = await res.json();
+          showToast(data.error || 'Already in favorites', true);
+          return;
+        }
+        if (!res.ok) throw new Error('Failed to save');
+        showToast('Saved to favorites!');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    // ---------- Search YouTube ----------
+    const searchInput = document.getElementById('searchInput');
+    const searchBtn = document.getElementById('searchBtn');
+    const resultsContainer = document.getElementById('searchResults');
+
+    async function searchYouTube() {
+      const query = searchInput.value.trim();
+      if (!query) {
+        showToast('Please enter a search term', true);
+        return;
+      }
+      searchBtn.disabled = true;
+      searchBtn.textContent = 'Searching...';
+      resultsContainer.innerHTML = '<div class="loader">Loading videos...</div>';
+      try {
+        const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(query)}`);
+        if (!res.ok) {
+          const error = await res.json();
+          throw new Error(error.error || 'Search failed');
+        }
+        const videos = await res.json();
+        renderSearchResults(videos);
+      } catch (err) {
+        showToast(err.message, true);
+        resultsContainer.innerHTML = '<div class="loader">Error loading videos. Check API key.</div>';
+      } finally {
+        searchBtn.disabled = false;
+        searchBtn.textContent = 'Search';
+      }
+    }
+
+function renderSearchResults(videos) {
+  const container = document.getElementById('searchResults');
+  if (!videos.length) {
+    container.innerHTML = '<div class="loader">No videos found. Try another keyword.</div>';
+    return;
+  }
+  container.innerHTML = videos.map(video => `
+    <div class="card">
+      <img src="${video.thumbnail}" onclick="playVideo('${video.videoId}')" style="cursor:pointer">
+      <div class="card-content">
+        <div class="card-title">${escapeHtml(video.title)}</div>
+        <div class="card-channel">${escapeHtml(video.channelTitle)}</div>
+        <button class="save-btn" data-video='${JSON.stringify(video)}'>Save to Favorites</button>
+      </div>
+    </div>
+  `).join('');
+
+  // Attach event listeners to each save button
+  document.querySelectorAll('.save-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      const video = JSON.parse(btn.getAttribute('data-video'));
+      await saveFavorite(video);
+    });
+  });
+}
+        
+
+    // ---------- Trending Videos ----------
+    const trendingContainer = document.getElementById('trendingResults');
+
+    async function loadTrending() {
+      if (!trendingContainer) return;
+      trendingContainer.innerHTML = '<div class="loader">Loading trending...</div>';
+      try {
+        const res = await fetch('/api/youtube/trending');
+        if (!res.ok) throw new Error('Failed to load trending');
+        const videos = await res.json();
+        renderTrendingResults(videos);
+      } catch (err) {
+        console.error(err);
+        trendingContainer.innerHTML = '<div class="loader">Could not load trending videos</div>';
+      }
+    }
+
+    function renderTrendingResults(videos) {
+      if (!videos.length) {
+        trendingContainer.innerHTML = '<div class="loader">No trending videos available</div>';
+        return;
+      }
+      trendingContainer.innerHTML = videos.map(video => `
+        <div class="card">
+          <img src="${video.thumbnail}" onclick="playVideo('${video.videoId}')" style="cursor:pointer">
+          <div class="card-content">
+            <div class="card-title">${escapeHtml(video.title)}</div>
+            <div class="card-channel">${escapeHtml(video.channelTitle)}</div>
+            <button class="save-trending-btn" data-video='${JSON.stringify(video)}'>Save to Favorites</button>
+          </div>
+        </div>
+      `).join('');
+
+      document.querySelectorAll('.save-trending-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const video = JSON.parse(btn.dataset.video);
+          await saveFavorite(video);
+        });
+      });
+    }
+
+    // ---------- Event Listeners & Initial Load ----------
+    searchBtn.addEventListener('click', searchYouTube);
+    searchInput.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') searchYouTube();
+    });
+    loadTrending();
+</script>
+</body>
+</html>
